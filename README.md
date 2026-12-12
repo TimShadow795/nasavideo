@@ -2,6 +2,8 @@
 
 Remake any video out of space pictures. Upload a clip, and each frame is rebuilt as a mosaic of images from the NASA Image and Video Library.
 
+**Try it here: https://timshadow795.github.io/nasavideo/**
+
 ## Features
 
 - Loads pictures from NASA's public image library, or use your own
@@ -13,7 +15,7 @@ Remake any video out of space pictures. Upload a clip, and each frame is rebuilt
 
 ## How to use
 
-1. Open `timshadow795.github.io/nasavideo` in a recent version of Chrome, with an internet connection.
+1. Open https://timshadow795.github.io/nasavideo in a recent version of Chrome, with an internet connection.
 2. Click **Load NASA pictures**, or add your own.
 3. Choose your video.
 4. Pick how many pictures go across each frame.
@@ -29,10 +31,6 @@ Remake any video out of space pictures. Upload a clip, and each frame is rebuilt
 ## How it works
 
 Each picture and each video tile is reduced to a 4×4 grid of colors. For every tile, the closest picture is chosen, with a penalty for repeats. Tiles that barely change between frames keep their picture, which saves time and reduces flicker.
-
-## Run it online
-
-In your repository, go to **Settings → Pages**, choose **Deploy from a branch**, then select `main` and `/ (root)`.
 
 ## Credits and disclaimer
 
