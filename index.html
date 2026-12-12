@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nasa Video Generator</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#08090b;color:#f5f6f7;font:15px/1.6 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:56px 20px}
+h1{font-size:2.4rem;line-height:1.1;font-weight:600;letter-spacing:-.03em;margin:0 0 32px}
+section{margin-bottom:28px}
+label{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:16px 0;border-bottom:1px solid #24272d}
+input[type=range]{width:100%;accent-color:#fff}
+button,::file-selector-button{background:transparent;color:#fff;border:1px solid #555a63;border-radius:6px;padding:8px 14px;font:inherit;cursor:pointer}
+#go{background:#fff;color:#08090b;border:0;width:100%;padding:14px;margin-top:24px;font-weight:600}
+button:disabled{opacity:.35;cursor:default}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+canvas{width:100%;background:#000;border:1px solid #24272d;border-radius:8px}
+a{color:#fff}
+#status{color:#9aa0a9}
+#load{position:fixed;inset:0;background:#08090bf2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;text-align:center}
+#load[hidden]{display:none}
+.orbit{width:120px;height:120px;border:1px solid #33373f;border-radius:50%;position:relative;animation:spin 2s linear infinite}
+.orbit::before{content:"";position:absolute;inset:36px;border-radius:50%;background:#fff;box-shadow:0 0 40px #fff6}
+.orbit::after{content:"";position:absolute;top:-5px;left:55px;width:10px;height:10px;border-radius:50%;background:#fff}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.orbit{animation:none}}
+#pct{font-size:3rem;font-weight:200;font-variant-numeric:tabular-nums}
+.bar{width:min(320px,70vw);height:2px;background:#24272d}
+#fill{height:100%;width:0;background:#fff;transition:width .3s}
+</style>
+</head>
+<body>
+<main>
+<h1>Nasa Video Generator</h1>
+<section>
+<label>1. Get space pictures from NASA <button id="nasa">Load NASA pictures</button></label>
+<label>Or add your own pictures <input type="file" id="own" accept="image/*" multiple></label>
+<label>2. Choose your video <input type="file" id="file" accept="video/*"></label>
+<label>Pictures across each frame: <b id="n">40</b><br>
+<input type="range" id="cols" min="1" max="64" value="40"> (1 = one whole picture per frame)</label>
+<button id="go" disabled>Make my space video</button>
+<p id="status" role="status">Start by loading pictures.</p>
+</section>
+<canvas id="out" width="960" height="540"></canvas>
+<p><button id="halt" disabled>Stop video</button> <button id="dl" disabled>Download video</button></p>
+</main>
+<div id="load" role="alert" hidden><div class="orbit"></div><div id="pct">0%</div><div class="bar"><div id="fill"></div></div><div id="what"></div><button id="cancel" hidden>Stop</button></div>
+<script>
+const $=id=>document.getElementById(id), out=$('out'), ctx=out.getContext('2d');
+const video=document.createElement('video'); video.playsInline=true;
+const small=document.createElement('canvas'), sx=small.getContext('2d',{willReadFrequently:true});
+let lib=[], audio, dest, busy=false;
+const say=t=>$('status').textContent=t;
+function loading(text,f){
+  $('load').hidden=false; $('what').textContent=text;
+  $('pct').textContent=Math.round(f*100)+'%'; $('fill').style.width=f*100+'%';
+}
+const stop=()=>{$('load').hidden=true; $('cancel').hidden=true};
+let halted=false, rec, file;
+function halt(){
+  halted=true; video.pause();
+  if(rec&&rec.state!='inactive')rec.stop();
+}
+$('halt').onclick=$('cancel').onclick=halt;
+$('dl').onclick=()=>{
+  const a=document.createElement('a'); a.href=file.url; a.download=file.name; a.click();
+};
+const ready=()=>$('go').disabled=busy||!lib.length||!video.src;
+function print(src,x,y,w,h){
+  small.width=small.height=4;
+  sx.drawImage(src,x,y,w,h,0,0,4,4);
+  const d=sx.getImageData(0,0,4,4).data, p=[];
+  for(let i=0;i<64;i+=4)p.push(d[i],d[i+1],d[i+2]);
+  return p;
+}
+function addImage(url){
+  return new Promise(done=>{
+    const img=new Image(); img.crossOrigin='anonymous';
+    const timer=setTimeout(()=>done(false),15000);
+    img.onload=()=>{clearTimeout(timer);try{
+      const t=document.createElement('canvas'); t.width=160; t.height=90;
+      const s=Math.max(160/img.width,90/img.height);
+      t.getContext('2d').drawImage(img,(160-img.width*s)/2,(90-img.height*s)/2,img.width*s,img.height*s);
+      lib.push({t,p:print(t,0,0,160,90)});
+      done(true);
+    }catch(e){done(false)}};
+    img.onerror=()=>{clearTimeout(timer);done(false)}; img.src=url;
+  });
+}
+$('nasa').onclick=async()=>{
+  $('nasa').disabled=true;
+  const words=['nebula','galaxy','earth from space','mars','jupiter','saturn','moon','sun','astronaut','aurora','comet','star cluster'];
+  loading('Contacting NASA',0);
+  const seen=new Set(); let failed=0, step=0;
+  async function get(item){
+    const id=item.data[0].nasa_id;
+    if(seen.has(id))return; seen.add(id);
+    const links=(item.links||[]).map(l=>l.href).filter(h=>/\.(jpe?g|png)$/i.test(h));
+    const base='https://images-assets.nasa.gov/image/'+id+'/'+id;
+    const tries=[...links.filter(h=>h.includes('~thumb')),base+'~thumb.jpg',...links.filter(h=>/~(small|medium)/.test(h)),base+'~small.jpg'];
+    for(const u of tries) if(await addImage(new URL(u).href))return;
+    failed++;
+  }
+  const searches=[1,2,3].flatMap(page=>words.map(q=>'https://images-api.nasa.gov/search?media_type=image&page_size=100&page='+page+'&q='+encodeURIComponent(q)));
+  const lists=await Promise.all(searches.map(u=>fetch(u).then(r=>r.json()).then(j=>j.collection.items).catch(()=>[])));
+  const all=lists.flat(); let next=0;
+  await Promise.all(Array.from({length:48},async()=>{
+    while(next<all.length){
+      await get(all[next++]);
+      if(next%10==0||next==all.length)loading(lib.length+' pictures collected'+(failed?', '+failed+' would not load':''),next/all.length);
+    }
+  }));
+  ready();
+  say(lib.length?lib.length+' pictures ready'+(failed?' ('+failed+' would not load)':''):'Could not reach NASA. Check your internet, or add your own pictures.');
+  stop(); $('nasa').disabled=false;
+};
+$('own').onchange=async e=>{
+  for(const f of e.target.files)await addImage(URL.createObjectURL(f));
+  say(lib.length+' pictures ready'); ready();
+};
+$('file').onchange=e=>{
+  const f=e.target.files[0]; if(!f)return;
+  video.src=URL.createObjectURL(f); ready();
+};
+$('cols').oninput=e=>$('n').textContent=e.target.value;
+
+function best(p,used){
+  let pick=0,low=Infinity;
+  for(let i=0;i<lib.length;i++){
+    const q=lib[i].p; let d=used[i]*600;
+    for(let k=0;k<48&&d<low;k++){const v=p[k]-q[k];d+=v*v}
+    if(d<low){low=d;pick=i}
+  }
+  used[pick]++;
+  return pick;
+}
+const seek=t=>new Promise(r=>{video.onseeked=r;video.currentTime=t});
+
+$('go').onclick=async()=>{
+  busy=true; ready(); halted=false; rec=null; $('dl').disabled=true; $('halt').disabled=false; $('cancel').hidden=false;
+  try{
+    if(!audio){
+      audio=new AudioContext(); dest=audio.createMediaStreamDestination();
+      audio.createMediaElementSource(video).connect(dest);
+    }
+    await audio.resume();
+    if(video.readyState<2)await new Promise((r,j)=>{video.onloadeddata=r;video.onerror=j});
+    const cols=+$('cols').value;
+    out.width=960; out.height=Math.round(960*video.videoHeight/video.videoWidth/2)*2;
+    const rows=Math.max(1,Math.round(cols*out.height/out.width*16/9));
+    const W=out.width/cols,H=out.height/rows, vw=video.videoWidth/cols,vh=video.videoHeight/rows;
+    const fps=12, total=Math.ceil(video.duration*fps), frames=[];
+    const gw=cols*4;
+    small.width=gw; small.height=rows*4;
+    const last=[], p=new Uint8Array(48);
+    for(let f=0;f<total;f++){
+      if(halted)break;
+      await seek(Math.min(f/fps+.001,video.duration));
+      sx.drawImage(video,0,0,gw,rows*4);
+      const d=sx.getImageData(0,0,gw,rows*4).data, used=new Uint16Array(lib.length), cells=[];
+      for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+        let k=0;
+        for(let j=0;j<4;j++)for(let i=0;i<4;i++){
+          const o=((y*4+j)*gw+x*4+i)*4;
+          p[k++]=d[o]; p[k++]=d[o+1]; p[k++]=d[o+2];
+        }
+        const n=y*cols+x, old=last[n];
+        let diff=0;
+        if(old)for(k=0;k<48;k++)diff+=Math.abs(p[k]-old.p[k]);
+        if(!old||diff>400){last[n]={p:p.slice(),i:best(p,used)}}
+        else used[old.i]++;
+        cells.push([last[n].i]);
+      }
+      frames.push(cells);
+      if(f%3==0||f==total-1)loading('Matching your video to the stars',(f+1)/total);
+    }
+    const draw=cells=>cells.forEach(([i],n)=>{
+      const x=n%cols*W,y=Math.floor(n/cols)*H;
+      ctx.drawImage(lib[i].t,x,y,W+1,H+1);
+    });
+    if(halted){stop(); busy=false; ready(); $('halt').disabled=true; say('Stopped.'); return}
+    await seek(0); draw(frames[0]);
+    const stream=out.captureStream(30);
+    dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+    rec=new MediaRecorder(stream); const chunks=[];
+    rec.ondataavailable=e=>chunks.push(e.data);
+    rec.onstop=()=>{
+      const type=rec.mimeType||'video/webm';
+      file={url:URL.createObjectURL(new Blob(chunks,{type})),name:'space-video.'+(type.includes('mp4')?'mp4':'webm')};
+      $('dl').disabled=false; $('halt').disabled=true; busy=false; ready();
+      say(halted?'Stopped. You can download the part that was recorded.':'Done. Press Download video.');
+    };
+    video.onended=()=>{if(rec.state!='inactive')rec.stop()};
+    stop(); say('Recording. Keep this tab open.'); out.scrollIntoView({behavior:'smooth'});
+    rec.start(); await video.play();
+    (function tick(){
+      if(video.ended||halted)return;
+      draw(frames[Math.min(frames.length-1,Math.floor(video.currentTime*fps))]);
+      requestAnimationFrame(tick);
+    })();
+  }catch(e){stop(); $('halt').disabled=true; busy=false; ready(); say('That video did not work. Try a short MP4.')}
+};
+</script>
+</body>
+</html>
